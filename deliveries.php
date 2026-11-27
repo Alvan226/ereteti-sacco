@@ -1,140 +1,181 @@
+
 <?php
 require_once 'includes/db.php';
 
 $page_title = 'Deliveries';
 
-// Retrieve milk deliveries for 12 October 2026
-$sql = "SELECT f.member_no, f.first_name, f.last_name,
-               d.session, d.litres, d.accepted
-        FROM milk_delivery d
-        INNER JOIN farmer f ON d.farmer_id = f.farmer_id
-        WHERE d.delivery_date = '2026-10-12'
-        ORDER BY f.member_no, d.session";
+// Get the date from the address.
+$date = $_GET['date'] ?? '2026-10-12';
 
-$result = mysqli_query($conn, $sql);
+// Retrieve deliveries using a prepared statement.
+$stmt = mysqli_prepare($conn,
+    "SELECT d.delivery_id, f.member_no, f.first_name, f.last_name,
+            d.session, d.litres, d.accepted
+     FROM milk_delivery d
+     JOIN farmer f ON f.farmer_id = d.farmer_id
+     WHERE d.delivery_date = ?
+     ORDER BY f.member_no, d.session"
+);
 
-if (!$result) {
-    die('Error retrieving deliveries: ' . mysqli_error($conn));
-}
+mysqli_stmt_bind_param($stmt, 's', $date);
+mysqli_stmt_execute($stmt);
 
-$accepted_total = 0;
+$result = mysqli_stmt_get_result($stmt);
+$count = mysqli_num_rows($result);
 
 include 'includes/header.php';
 ?>
 
 <main>
-    <p>Milk received at the Olepolos centre on the Kiserian route,
-    Monday 12 October 2026. Both morning and evening sessions are listed.</p>
 
-<h2>Record a delivery</h2>
+    <?php
+    if (isset($_GET['saved'])) {
+        echo '<p class="success">The delivery was recorded.</p>';
+    }
 
-<form id="delivery-form" action="#" method="post">
+    if (isset($_GET['updated'])) {
+        echo '<p class="success">The delivery was updated.</p>';
+    }
 
-    <label for="member">Member number</label>
-    <input type="text" id="member" name="member_no"
-           placeholder="ER-0000" required>
+    if (isset($_GET['deleted'])) {
+        echo '<p class="success">The delivery was deleted.</p>';
+    }
+    ?>
 
-    <p id="member-message" class="message"
-       aria-live="polite"></p>
+    <form action="deliveries.php" method="get">
+        <label for="date">Show the deliveries on</label>
 
-    <label for="session">Session</label>
-    <select id="session" name="session" required>
-        <option value="">Choose a session</option>
-        <option value="MORNING">Morning</option>
-        <option value="EVENING">Evening</option>
-    </select>
+        <input type="date" id="date" name="date"
+               value="<?php echo htmlspecialchars($date); ?>">
 
-    <label for="litres">Litres</label>
-    <input type="number" id="litres" name="litres"
-           step="0.01" required>
+        <button type="submit">Show</button>
+    </form>
 
-    <p id="litres-message" class="message"
-       aria-live="polite"></p>
+    <p><?php echo $count; ?> deliveries on this day.</p>
 
-    <button type="submit">Record delivery</button>
-    <p id="form-message" aria-live="polite"></p>
+    <h2>Record a delivery</h2>
 
-</form>
+    <form id="delivery-form" action="process-delivery.php" method="post">
 
-<div class="table-scroll">
-    <table>
-        <caption>Milk received, Monday 12 October 2026</caption>
+        <label for="member">Member number</label>
+        <input type="text" id="member" name="member_no"
+               placeholder="ER-0000" required>
 
-        <thead>
-            <tr>
-                <th scope="col">Member</th>
-                <th scope="col">Farmer</th>
-                <th scope="col">Session</th>
-                <th scope="col">Litres</th>
-                <th scope="col">Accepted</th>
-            </tr>
-        </thead>
+        <p id="member-message" class="message"
+           aria-live="polite"></p>
 
-        <tbody>
+        <label for="delivery-date">Date</label>
+        <input type="date" id="delivery-date" name="delivery_date"
+               value="<?php echo htmlspecialchars($date); ?>" required>
 
-            <?php while ($row = mysqli_fetch_assoc($result)): ?>
+        <label for="session">Session</label>
+        <select id="session" name="session" required>
+            <option value="">Choose a session</option>
+            <option value="MORNING">Morning</option>
+            <option value="EVENING">Evening</option>
+        </select>
 
+        <label for="litres">Litres</label>
+        <input type="number" id="litres" name="litres"
+               step="0.01" required>
+
+        <p id="litres-message" class="message"
+           aria-live="polite"></p>
+
+        <button type="submit">Record delivery</button>
+
+        <p id="form-message" aria-live="polite"></p>
+
+    </form>
+
+    <div class="table-scroll">
+
+        <table>
+
+            <caption>
+                Milk received on <?php echo htmlspecialchars($date); ?>
+            </caption>
+
+            <thead>
                 <tr>
-                    <td><?php echo htmlspecialchars($row['member_no']); ?></td>
-
-                    <td>
-                        <?php
-                        echo htmlspecialchars($row['first_name'] . ' ' . $row['last_name']);
-                        ?>
-                    </td>
-
-                    <td><?php echo htmlspecialchars($row['session']); ?></td>
-
-                    <td><?php echo number_format((float)$row['litres'], 2); ?></td>
-
-                    <td>
-                        <?php
-                        if ($row['accepted']) {
-                            echo 'Yes';
-                            $accepted_total += (float)$row['litres'];
-                        } else {
-                            echo 'No';
-                        }
-                        ?>
-                    </td>
+                    <th scope="col">Member</th>
+                    <th scope="col">Farmer</th>
+                    <th scope="col">Session</th>
+                    <th scope="col">Litres</th>
+                    <th scope="col">Accepted</th>
+                    <th scope="col">Change</th>
                 </tr>
+            </thead>
 
-            <?php endwhile; ?>
+            <tbody>
 
-        </tbody>
+                <?php
+                if ($count === 0) {
+                    echo '<tr><td colspan="6">No deliveries recorded on this day.</td></tr>';
+                } else {
 
-        <tfoot>
-            <tr>
-                <th colspan="4" scope="row">Accepted today</th>
-                <td><?php echo number_format($accepted_total, 2); ?></td>
-            </tr>
-        </tfoot>
+                    while ($row = mysqli_fetch_assoc($result)) {
 
-    </table>
-</div>
+                        $accepted = $row['accepted'] == 1 ? 'Yes' : 'No';
+                        $id = $row['delivery_id'];
 
-<p>Rejected milk deliveries are also displayed in the records.
-They are not included in the accepted milk total.</p>
+                        echo '<tr>';
+
+                        echo '<td>' . htmlspecialchars($row['member_no']) . '</td>';
+
+                        echo '<td>' .
+                            htmlspecialchars($row['first_name'] . ' ' . $row['last_name']) .
+                            '</td>';
+
+                        echo '<td>' .
+                            htmlspecialchars(ucfirst(strtolower($row['session']))) .
+                            '</td>';
+
+                        echo '<td>' . htmlspecialchars($row['litres']) . '</td>';
+
+                        echo '<td>' . $accepted . '</td>';
+
+                        echo '<td>';
+
+                        echo '<a href="edit-delivery.php?id=' . $id . '">Edit</a>';
+
+                        echo ' <form action="delete-delivery.php" method="post" class="inline">';
+
+                        echo '<input type="hidden" name="delivery_id" value="' . $id . '">';
+
+                        echo '<input type="hidden" name="date" value="' .
+                            htmlspecialchars($date) . '">';
+
+                        echo '<button type="submit">Delete</button>';
+
+                        echo '</form>';
+
+                        echo '</td>';
+
+                        echo '</tr>';
+                    }
+                }
+                ?>
+
+            </tbody>
+
+            <tfoot>
+                <tr>
+                    <th colspan="4" scope="row">Accepted today</th>
+                    <td id="accepted-total"></td>
+                    <td></td>
+                </tr>
+            </tfoot>
+
+        </table>
+
+    </div>
+
+    <p>
+        A load rejected on quality is recorded, never deleted:
+        edit it to Accepted: No. Delete is for a delivery keyed by mistake.
+    </p>
 
 </main>
 
-<aside>
-    <h2>Notices</h2>
-
-<ul>
-    <li>Milk is paid at <strong>KSh 52.00 a litre</strong> from
-        1 October 2026.</li>
-
-    <li>Annual General Meeting: Saturday 17 October, 10 a.m.,
-        at the Kiserian collection centre.</li>
-
-    <li>New members: <a href="register.php">apply to join</a>.
-        You need a national ID and a bank account.</li>
-</ul>
-
-</aside>
-
 <?php include 'includes/footer.php'; ?>
-
-</body>
-</html>
